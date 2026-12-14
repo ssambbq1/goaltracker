@@ -52,6 +52,16 @@ existing always-light behavior with the same light Material scheme.
 
 ## Verification
 
+The record history section includes milestones (중간목표) with a date, score in the
+goal's existing unit, and memo. Users may enter several plans at once and edit or
+delete pending rows. Checking a row converts it to an ordinary progress record
+using the completion click time with its planned value and memo. Pending rows do not affect charts or
+progress. Direct record entry and existing chart mode choices remain available.
+The tonal outlined section uses semantic theme roles and 48px action targets;
+input rows and actions stack on narrow screens. Plans are stored in existing
+progress rows using a versioned memo envelope, requiring no schema migration.
+The milestone section omits explanatory copy and keeps a concise empty state.
+
 The expanded Agent panel uses a 48px tonal dropdown button immediately after its
 heading, with avatar options and a portrait toggle. The heading and left floating
 button reflect the selected persona. Use semantic surface/secondary roles for the

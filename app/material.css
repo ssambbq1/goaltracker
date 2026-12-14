@@ -11,6 +11,36 @@ body:has([data-archive-view="true"])::-webkit-scrollbar {
   display: none;
 }
 
+.md-scheduled-records { margin: 12px 0 16px; padding: 16px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 12px; background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); }
+.md-record-plan-heading, .md-record-plan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.md-record-plan-heading { justify-content: space-between; }
+.md-record-plan-heading h3 { font-size: .95rem; font-weight: 600; }
+.md-scheduled-records p { margin: 12px 0; font-size: .875rem; color: var(--md-sys-color-on-surface-variant); }
+.md-scheduled-records fieldset { min-width: 0; }
+.md-scheduled-records button { min-height: 48px; min-width: 48px; padding: 8px 16px; border: 1px solid var(--md-sys-color-outline); border-radius: 24px; }
+.md-scheduled-records button:hover:not(:disabled) { background: var(--md-sys-color-surface-container-highest); }
+.md-scheduled-records button:focus-visible, .md-scheduled-records input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
+.md-scheduled-records button:disabled, .md-scheduled-records input:disabled { opacity: .5; cursor: not-allowed; }
+.md-scheduled-records .md-record-plan-primary { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: transparent; }
+.md-scheduled-records .md-record-plan-primary:hover:not(:disabled) { background: var(--md-sys-color-primary); filter: brightness(.94); }
+.md-record-plan-draft { display: grid; grid-template-columns: minmax(0, 1fr) 148px 100px 48px; align-items: end; gap: 8px; margin: 12px 0; }
+.md-record-plan-draft label { display: grid; min-width: 0; gap: 4px; font-size: .875rem; }
+.md-record-plan-draft input { width: 100%; min-width: 0; min-height: 48px; padding: 8px; border: 1px solid var(--md-sys-color-outline); border-radius: 8px; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); }
+.md-record-plan-list { display: grid; gap: 8px; margin-top: 12px; }
+.md-record-plan-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--md-sys-color-outline-variant); }
+.md-record-plan-check { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; min-height: 56px; cursor: pointer; }
+.md-record-plan-check input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--md-sys-color-primary); }
+.md-record-plan-check > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.md-record-plan-check time { display: block; font-size: .75rem; color: var(--md-sys-color-on-surface-variant); }
+.md-record-plan-check strong { color: var(--md-sys-color-primary); overflow-wrap: anywhere; max-width: 40%; }
+.md-scheduled-records .md-record-plan-error { color: var(--md-sys-color-error); }
+@media (max-width: 640px) {
+  .md-record-plan-draft { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 48px; }
+  .md-record-plan-draft label:first-child { grid-column: 1 / -1; }
+  .md-record-plan-row { flex-wrap: wrap; }
+  .md-record-plan-row > .md-record-plan-actions { width: 100%; justify-content: flex-end; }
+}
+
 :root {
   --md-sys-color-primary: #266a4a;
   --md-sys-color-on-primary: #ffffff;

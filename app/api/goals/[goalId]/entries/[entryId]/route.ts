@@ -1,5 +1,6 @@
 import { isUnauthorizedError } from "@/lib/auth";
-import { deleteEntry, updateEntry } from "@/lib/goalStore";
+import { deleteEntry, recordScheduledEntry, updateEntry } from "@/lib/goalStore";
+import { ScheduledRecordError } from "@/lib/scheduledRecords";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,10 @@ export async function PATCH(
   try {
     const { goalId, entryId } = await context.params;
     const body = await request.json();
+    if (body?.record === true) {
+      const goals = await recordScheduledEntry(goalId, entryId);
+      return Response.json({ goals });
+    }
     const goals = await updateEntry(goalId, entryId, {
       value: typeof body?.value === "number" ? body.value : Number(body?.value),
       memo: typeof body?.memo === "string" ? body.memo : undefined,
@@ -21,7 +26,7 @@ export async function PATCH(
   } catch (error) {
     if (isUnauthorizedError(error)) return Response.json({ error: "Login is required" }, { status: 401 });
     const message = error instanceof Error ? error.message : "Failed to update record";
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: error instanceof ScheduledRecordError ? error.status : 500 });
   }
 }
 

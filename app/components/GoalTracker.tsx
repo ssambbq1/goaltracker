@@ -25,6 +25,7 @@ import AppInstallButton from "./AppInstallButton";
 import FriendRelationshipDiagram from "./FriendRelationshipDiagram";
 import Head from "./head";
 import ProgressChart, { type ProgressChartMode } from "./ProgressChart";
+import ScheduledRecords from "./ScheduledRecords";
 import RoutineTracker from "./RoutineTracker";
 import parseKoreanDatePhrase, { removeParsedDatePhrase, type ParsedDatePhrase } from "../../lib/parseDatePhrase";
 
@@ -47,6 +48,7 @@ type Goal = {
   archivedAt?: number;
   focused: boolean;
   entries: ProgressEntry[];
+  scheduledEntries?: ProgressEntry[];
 };
 
 type GoalPatch = Partial<Pick<Goal, "title" | "memo" | "target" | "unit" | "deadline" | "createdAt" | "focused">>;
@@ -7965,6 +7967,11 @@ export default function GoalTracker() {
 
                     <div className="min-w-0 border border-transparent bg-transparent p-0">
                       <h2 className="text-base font-semibold">{text.recordHistory}</h2>
+                      <ScheduledRecords key={activeGoal.id} goal={activeGoal} language={language} busy={isSaving}
+                        onBusyChange={setIsSaving} onSaved={(savedGoals, recorded) => {
+                          setGoals(savedGoals);
+                          if (recorded) triggerSuccessConfetti();
+                        }} />
                       <div className="mt-3 max-h-80 space-y-2 overflow-auto">
                         {activeGoal.entries.length === 0 ? (
                           <p className="rounded-md border border-stone-200 bg-white px-3 py-4 text-sm text-stone-600">

@@ -3,6 +3,7 @@ import { addRoutine, type NewRoutineInput } from "@/lib/routineStore";
 import { addTodo } from "@/lib/todoStore";
 import { requireLoginId } from "@/lib/auth";
 import { getSupabaseServerClient } from "@/lib/supabase";
+import { decodeScheduledMemo } from "./scheduledRecords";
 
 export type FriendProfile = {
   loginId: string;
@@ -489,12 +490,11 @@ async function readObservations(assignments: Assignment[]) {
       if (!goal) continue;
       const { data: entries, error: entriesError } = await supabase
         .from("progress_entries")
-        .select("value,created_at_ms")
+        .select("value,created_at_ms,memo")
         .eq("goal_id", goal.id)
-        .order("created_at_ms", { ascending: false })
-        .limit(1);
+        .order("created_at_ms", { ascending: false });
       if (entriesError) throw entriesError;
-      const latest = entries?.[0];
+      const latest = entries?.find((entry) => decodeScheduledMemo(entry.memo) === null);
       result.set(assignment.id, {
         kind: "goal",
         id: goal.id,
@@ -666,7 +666,7 @@ export async function readAssignmentDetail(assignmentId: string) {
           unit: goal.unit,
           deadline: goal.deadline,
           createdAt: goal.created_at_ms,
-          entries: (entries ?? []).map((entry) => ({
+          entries: (entries ?? []).filter((entry) => decodeScheduledMemo(entry.memo) === null).map((entry) => ({
             id: entry.id,
             createdAt: entry.created_at_ms,
             value: entry.value,

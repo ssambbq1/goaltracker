@@ -1,5 +1,6 @@
 import { requireLoginId } from "@/lib/auth";
 import { getSupabaseServerClient } from "@/lib/supabase";
+import { decodeScheduledMemo, encodeScheduledMemo, ScheduledRecordError, validateScheduledRecords } from "./scheduledRecords";
 
 export type ProgressEntry = {
   id: string;
@@ -20,6 +21,7 @@ export type Goal = {
   archivedAt?: number;
   focused: boolean;
   entries: ProgressEntry[];
+  scheduledEntries?: ProgressEntry[];
 };
 
 export type NewGoalInput = {
@@ -127,7 +129,11 @@ async function readStoredGoals() {
     deletedAt: goal.deleted_at_ms ?? undefined,
     archivedAt: goal.archived_at_ms ?? undefined,
     focused: Boolean(goal.focused),
-    entries: entriesByGoal.get(goal.id) ?? [],
+    entries: (entriesByGoal.get(goal.id) ?? []).filter((entry) => decodeScheduledMemo(entry.memo) === null),
+    scheduledEntries: (entriesByGoal.get(goal.id) ?? []).flatMap((entry) => {
+      const memo = decodeScheduledMemo(entry.memo);
+      return memo === null ? [] : [{ ...entry, memo }];
+    }),
   }));
 }
 
@@ -161,7 +167,7 @@ export async function writeGoals(goals: Goal[]) {
     position: index,
   }));
   const entryRows = goals.flatMap((goal) =>
-    goal.entries.map((entry) => ({
+    [...goal.entries, ...(goal.scheduledEntries ?? []).map((entry) => ({ ...entry, memo: encodeScheduledMemo(entry.memo) }))].map((entry) => ({
       id: entry.id,
       goal_id: goal.id,
       created_at_ms: entry.createdAt,
@@ -385,28 +391,63 @@ export async function addEntry(goalId: string, input: NewEntryInput) {
 
 export async function updateEntry(goalId: string, entryId: string, patch: EntryPatchInput) {
   const goals = await readGoals();
-  const currentEntry = goals.find((goal) => goal.id === goalId)?.entries.find((entry) => entry.id === entryId);
+  const goal = goals.find((goal) => goal.id === goalId);
+  const scheduled = goal?.scheduledEntries?.find((entry) => entry.id === entryId);
+  const currentEntry = scheduled ?? goal?.entries.find((entry) => entry.id === entryId);
   if (!currentEntry) return goals;
 
+  const nextEntry = {
+    value: patch.value !== undefined && Number.isFinite(patch.value) ? patch.value : currentEntry.value,
+    memo: patch.memo !== undefined ? patch.memo.trim() : currentEntry.memo,
+    createdAt: typeof patch.createdAt === "number" && Number.isFinite(patch.createdAt) ? patch.createdAt : currentEntry.createdAt,
+  };
+  if (scheduled) validateScheduledRecords([nextEntry]);
   const supabase = getSupabaseServerClient();
-  const { error } = await supabase
+  let query = supabase
     .from("progress_entries")
     .update({
-      value:
-        patch.value !== undefined && Number.isFinite(patch.value)
-          ? patch.value
-          : currentEntry.value,
-      memo: patch.memo !== undefined ? patch.memo.trim() : currentEntry.memo,
-      created_at_ms:
-        typeof patch.createdAt === "number" && Number.isFinite(patch.createdAt)
-          ? patch.createdAt
-          : currentEntry.createdAt,
+      value: nextEntry.value,
+      memo: scheduled ? encodeScheduledMemo(nextEntry.memo) : nextEntry.memo,
+      created_at_ms: nextEntry.createdAt,
     })
     .eq("id", entryId)
     .eq("goal_id", goalId);
+  if (scheduled) query = query.eq("memo", encodeScheduledMemo(scheduled.memo));
+  const { data, error } = await query.select("id").maybeSingle();
+  if (error) throw error;
+  if (scheduled && !data) throw new ScheduledRecordError("기록이 변경되었습니다. 새로고침 후 다시 확인해 주세요.", 409);
+  return readGoals();
+}
 
+export async function addScheduledRecords(goalId: string, input: unknown) {
+  const items = validateScheduledRecords(input);
+  const goals = await readGoals();
+  if (!goals.some((goal) => goal.id === goalId)) throw new ScheduledRecordError("목표를 찾을 수 없습니다.", 404);
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("progress_entries").insert(items.map((item) => ({
+    id: makeId("entry"), goal_id: goalId, value: item.value, created_at_ms: item.createdAt, memo: encodeScheduledMemo(item.memo),
+  })));
   if (error) throw error;
   return readGoals();
+}
+
+export async function recordScheduledEntry(goalId: string, entryId: string) {
+  const goals = await readGoals();
+  const goal = goals.find((goal) => goal.id === goalId);
+  if (!goal) throw new ScheduledRecordError("목표를 찾을 수 없습니다.", 404);
+  const entry = goal.scheduledEntries?.find((entry) => entry.id === entryId);
+  // Checking twice keeps the same record instead of inserting a duplicate.
+  if (!entry && goal.entries.some((entry) => entry.id === entryId)) return goals;
+  if (!entry) throw new ScheduledRecordError("중간목표를 찾을 수 없습니다.", 404);
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase.from("progress_entries").update({ memo: entry.memo, created_at_ms: Date.now() })
+    .eq("id", entryId).eq("goal_id", goalId).eq("memo", encodeScheduledMemo(entry.memo)).select("id").maybeSingle();
+  if (error) throw error;
+  const savedGoals = await readGoals();
+  if (!data && !savedGoals.find((goal) => goal.id === goalId)?.entries.some((entry) => entry.id === entryId)) {
+    throw new ScheduledRecordError("중간목표가 변경되었습니다. 새로고침 후 다시 확인해 주세요.", 409);
+  }
+  return savedGoals;
 }
 
 export async function deleteEntry(goalId: string, entryId: string) {
