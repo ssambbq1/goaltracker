@@ -52,11 +52,21 @@ existing always-light behavior with the same light Material scheme.
 
 ## Verification
 
+The simple-todo overflow menu displays its four actions in one horizontal row,
+with content-sized buttons, 4px horizontal padding, compact 16px icons, and 48px
+height. The Korean archive action is labeled `to저장소`. On unusually narrow
+rows, the menu scrolls horizontally instead of wrapping or clipping actions.
+
 The record history section includes milestones (중간목표) with a date, score in the
 goal's existing unit, and memo. Users may enter several plans at once and edit or
 delete pending rows. Checking a row converts it to an ordinary progress record
-using the completion click time with its planned value and memo. Pending rows do not affect charts or
-progress. Direct record entry and existing chart mode choices remain available.
+using the completion click time with its planned value and memo. Pending rows do not affect
+actual progress. Pending milestones appear at their planned date and score as
+gray outlined circles with white interiors in both detail and list charts,
+including when no actual records exist. Their dates and scores extend the chart
+axes as needed; they do not join the actual-record line or cumulative total.
+The white fill and gray outline remain the same in both themes as requested.
+Direct record entry and existing chart mode choices remain available.
 The tonal outlined section uses semantic theme roles and 48px action targets;
 input rows and actions stack on narrow screens. Plans are stored in existing
 progress rows using a versioned memo envelope, requiring no schema migration.

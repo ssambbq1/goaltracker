@@ -976,6 +976,7 @@ function parseDeadlineEnd(deadline: string) {
 function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: ProgressChartMode; label: string }) {
   const [todayTs] = useState(() => Date.now());
   const chartEntries = getGoalChartEntries(goal.entries, mode);
+  const scheduledEntries = goal.scheduledEntries ?? [];
   const width = 192;
   const height = 72;
   const padding = { top: 1, right: 6, bottom: 1, left: 6 };
@@ -987,10 +988,11 @@ function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: Progre
     todayTs,
     ...(deadlineTs === null ? [] : [deadlineTs]),
     ...chartEntries.map((entry) => entry.createdAt),
+    ...scheduledEntries.map((entry) => entry.createdAt),
   ];
   const minTs = Math.min(...times);
   const maxTs = Math.max(...times);
-  const values = [0, goal.target, ...chartEntries.map((entry) => entry.chartValue)];
+  const values = [0, goal.target, ...chartEntries.map((entry) => entry.chartValue), ...scheduledEntries.map((entry) => entry.value)];
   const rawMinValue = Math.min(...values);
   const rawMaxValue = Math.max(...values);
   const rawValueRange = rawMaxValue - rawMinValue || Math.max(Math.abs(rawMaxValue), 1);
@@ -1070,6 +1072,11 @@ function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: Progre
       )}
       {chartEntries.map((entry) => (
         <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.chartValue)} r="2.5" fill="var(--chart-primary)" />
+      ))}
+      {scheduledEntries.map((entry) => (
+        <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.value)} r="2.5" fill="white" stroke="gray" strokeWidth="1.5">
+          <title>{`${formatDate(entry.createdAt)}: ${entry.value} ${goal.unit}`}</title>
+        </circle>
       ))}
     </svg>
   );
@@ -5385,6 +5392,7 @@ export default function GoalTracker() {
               </div>
               <ProgressChart
                 entries={assignmentDetail.detail.item.entries}
+                scheduledEntries={assignmentDetail.detail.item.scheduledEntries}
                 target={assignmentDetail.detail.item.target}
                 unit={assignmentDetail.detail.item.unit}
                 deadline={assignmentDetail.detail.item.deadline}
@@ -7378,7 +7386,7 @@ export default function GoalTracker() {
                               <MoreIcon />
                             </button>
                             {todoActionMenuId === todo.id && (
-                              <div className="todo-action-menu-panel absolute top-0 right-14 z-20 grid w-72 max-w-[calc(100%-4rem)] grid-cols-2 auto-rows-[minmax(3rem,auto)] overflow-hidden rounded-md border border-stone-200 text-sm font-semibold text-stone-700 shadow-xl">
+                              <div className="todo-action-menu-panel absolute top-0 right-12 z-20 flex w-max max-w-[calc(100%-3.5rem)] flex-nowrap overflow-x-auto overflow-y-hidden rounded-md border border-stone-200 text-xs font-semibold text-stone-700 shadow-xl [&>button]:h-12 [&>button]:min-w-0 [&>button]:shrink-0 [&>button]:gap-1 [&>button]:px-1 [&>button]:whitespace-nowrap [&>button>svg]:h-4 [&>button>svg]:w-4 [&>button>svg]:shrink-0">
                                 <button
                                   type="button"
                                   onClick={(event) => {
@@ -7386,7 +7394,7 @@ export default function GoalTracker() {
                                     setSelectedTodoIds([todo.id]);
                                     setTodoActionMenuId(null);
                                   }}
-                                  className="flex min-w-20 shrink-0 items-center justify-center gap-2 px-4 whitespace-nowrap hover:bg-stone-100"
+                                  className="flex items-center justify-center hover:bg-stone-100"
                                 >
                                   <CheckIcon />
                                   {language === "ko" ? "선택" : "Select"}
@@ -7397,7 +7405,7 @@ export default function GoalTracker() {
                                     event.stopPropagation();
                                     startEditingTodo(todo);
                                   }}
-                                  className="flex min-w-20 shrink-0 items-center justify-center gap-2 border-l border-stone-200 px-4 whitespace-nowrap hover:bg-stone-100"
+                                  className="flex items-center justify-center border-l border-stone-200 hover:bg-stone-100"
                                 >
                                   <EditIcon />
                                   {text.edit}
@@ -7409,10 +7417,10 @@ export default function GoalTracker() {
                                     event.stopPropagation();
                                     void archiveTodoItem(todo.id);
                                   }}
-                                  className="flex items-center justify-center gap-2 border-t border-stone-200 px-2 hover:bg-stone-100 disabled:opacity-60"
+                                  className="flex items-center justify-center border-l border-stone-200 hover:bg-stone-100 disabled:opacity-60"
                                 >
                                   <ArchiveIcon />
-                                  {language === "ko" ? "저장소로 보내기" : "Archive"}
+                                  {language === "ko" ? "to저장소" : "Archive"}
                                 </button>
                                 <button
                                   type="button"
@@ -7421,7 +7429,7 @@ export default function GoalTracker() {
                                     setTodoToDelete(todo);
                                     setTodoActionMenuId(null);
                                   }}
-                                  className="flex min-w-20 shrink-0 items-center justify-center gap-2 border-l border-stone-200 px-4 whitespace-nowrap text-red-700 hover:bg-red-50"
+                                  className="flex items-center justify-center border-l border-stone-200 text-red-700 hover:bg-red-50"
                                 >
                                   <BinIcon />
                                   {text.delete}
@@ -7958,6 +7966,7 @@ export default function GoalTracker() {
                       </div>
                       <ProgressChart
                         entries={activeGoal.entries}
+                        scheduledEntries={activeGoal.scheduledEntries}
                         target={activeGoal.target}
                         unit={activeGoal.unit}
                         deadline={activeGoal.deadline}

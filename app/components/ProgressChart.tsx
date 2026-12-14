@@ -38,12 +38,14 @@ function normalizeProgressValue(value: number) {
 
 export default function ProgressChart({
   entries,
+  scheduledEntries = [],
   target,
   unit,
   deadline,
   mode,
 }: {
   entries: ProgressEntry[];
+  scheduledEntries?: ProgressEntry[];
   target: number;
   unit: string;
   deadline: string;
@@ -51,7 +53,7 @@ export default function ProgressChart({
 }) {
   const [todayTs] = useState(() => Date.now());
 
-  if (entries.length === 0) {
+  if (entries.length === 0 && scheduledEntries.length === 0) {
     return (
       <div className="flex h-72 items-center justify-center rounded-md bg-stone-100 px-4 text-center text-sm text-stone-600">
         No progress records yet. Add a record to draw the chart.
@@ -73,13 +75,16 @@ export default function ProgressChart({
   const padding = { top: 18, right: 22, bottom: 54, left: 52 };
   const plotWidth = width - padding.left - padding.right;
   const plotHeight = height - padding.top - padding.bottom;
-  const latestRecordTs = sorted[sorted.length - 1].createdAt;
+  const latestRecordTs = sorted.at(-1)?.createdAt ?? null;
   const deadlineTs = parseDeadlineEnd(deadline);
   const hasPassedDeadline = deadlineTs !== null && deadlineTs < todayTs;
-  const minTs = Math.min(sorted[0].createdAt, todayTs, hasPassedDeadline ? deadlineTs : sorted[0].createdAt);
-  const maxTs = Math.max(latestRecordTs, deadlineTs ?? latestRecordTs, todayTs);
-  const rawMinValue = Math.min(0, target, ...chartEntries.map((entry) => entry.chartValue));
-  const rawMaxValue = Math.max(0, target, ...chartEntries.map((entry) => entry.chartValue));
+  const times = [...entries, ...scheduledEntries].map((entry) => entry.createdAt);
+  const minTs = Math.min(...times, todayTs, hasPassedDeadline ? deadlineTs : todayTs);
+  const maxTs = Math.max(...times, deadlineTs ?? todayTs, todayTs);
+  // Milestones are score targets, independent of the actual-record chart mode.
+  const values = [...chartEntries.map((entry) => entry.chartValue), ...scheduledEntries.map((entry) => entry.value)];
+  const rawMinValue = Math.min(0, target, ...values);
+  const rawMaxValue = Math.max(0, target, ...values);
   const rawValueRange = rawMaxValue - rawMinValue || Math.max(Math.abs(rawMaxValue), 1);
   const yMin = rawMinValue - rawValueRange * 0.08;
   const yMax = rawMaxValue + rawValueRange * 0.08;
@@ -98,13 +103,13 @@ export default function ProgressChart({
     .map((entry, index) => `${index === 0 ? "M" : "L"} ${xFor(entry.createdAt)} ${yFor(entry.chartValue)}`)
     .join(" ");
   const baselineY = yFor(0);
-  const areaPath = `${linePath} L ${xFor(chartEntries.at(-1)?.createdAt ?? minTs)} ${baselineY} L ${xFor(
+  const areaPath = linePath ? `${linePath} L ${xFor(chartEntries.at(-1)?.createdAt ?? minTs)} ${baselineY} L ${xFor(
     chartEntries[0].createdAt,
-  )} ${baselineY} Z`;
+  )} ${baselineY} Z` : "";
   const goalY = yFor(target);
   const todayX = xFor(todayTs);
   const deadlineX = hasPassedDeadline && deadlineTs !== null ? xFor(deadlineTs) : null;
-  const latestRecordX = xFor(latestRecordTs);
+  const latestRecordX = latestRecordTs === null ? null : xFor(latestRecordTs);
   const ticks = Array.from(new Set([rawMinValue, 0, target, rawMaxValue])).sort((left, right) => left - right);
 
   return (
@@ -191,16 +196,22 @@ export default function ProgressChart({
           Today
         </text>
 
-        <path className="goal-chart-area" d={areaPath} fill="url(#progress-fill)" />
-        <path className="goal-chart-line" d={linePath} fill="none" stroke="var(--chart-primary)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />
+        {areaPath && <path className="goal-chart-area" d={areaPath} fill="url(#progress-fill)" />}
+        {linePath && <path className="goal-chart-line" d={linePath} fill="none" stroke="var(--chart-primary)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />}
 
         {chartEntries.map((entry) => (
           <g key={entry.id}>
             <circle className="goal-chart-dot" cx={xFor(entry.createdAt)} cy={yFor(entry.chartValue)} r="5" fill="var(--chart-primary)" />
             <title>
-              {formatShortDate(entry.createdAt)}: {formatTickValue(entry.chartValue)} {unit}
+              {`${formatShortDate(entry.createdAt)}: ${formatTickValue(entry.chartValue)} ${unit}`}
             </title>
           </g>
+        ))}
+
+        {scheduledEntries.map((entry) => (
+          <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.value)} r="5" fill="white" stroke="gray" strokeWidth="2">
+            <title>{`${formatShortDate(entry.createdAt)}: ${formatTickValue(entry.value)} ${unit}`}</title>
+          </circle>
         ))}
 
         <text x={padding.left} y={height - 8} textAnchor="start" className="fill-stone-500 text-xs">
@@ -209,9 +220,9 @@ export default function ProgressChart({
         <text x={padding.left + plotWidth} y={height - 8} textAnchor="end" className="fill-stone-500 text-xs">
           {formatShortDate(maxTs)}
         </text>
-        <text x={latestRecordX} y={height - 26} textAnchor="middle" className="fill-emerald-700 text-xs">
+        {latestRecordX !== null && latestRecordTs !== null && <text x={latestRecordX} y={height - 26} textAnchor="middle" className="fill-emerald-700 text-xs">
           {formatShortDate(latestRecordTs)}
-        </text>
+        </text>}
       </svg>
     </div>
   );
