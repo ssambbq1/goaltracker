@@ -57,20 +57,39 @@ with content-sized buttons, 4px horizontal padding, compact 16px icons, and 48px
 height. The Korean archive action is labeled `to저장소`. On unusually narrow
 rows, the menu scrolls horizontally instead of wrapping or clipping actions.
 
-The record history section includes milestones (중간목표) with a date, score in the
+The milestone section includes milestones (중간목표) with a date, score in the
 goal's existing unit, and memo. Users may enter several plans at once and edit or
 delete pending rows. Checking a row converts it to an ordinary progress record
 using the completion click time with its planned value and memo. Pending rows do not affect
 actual progress. Pending milestones appear at their planned date and score as
 gray outlined circles with white interiors in both detail and list charts,
 including when no actual records exist. Their dates and scores extend the chart
-axes as needed; they do not join the actual-record line or cumulative total.
+axes as needed; they do not join the actual-record line or actual progress total.
 The white fill and gray outline remain the same in both themes as requested.
-Direct record entry and existing chart mode choices remain available.
+Charts and progress values always accumulate actual record scores; there is no
+chart mode selector or stored mode preference. The full score is calculated as
+the sum of all pending milestone scores and actual record scores, including
+completed milestones exactly once. An empty goal has a full score and progress
+of zero. Adding, editing, or deleting scores updates the total automatically.
+Pending gray markers show the cumulative planned score at their date, including
+actual records and earlier pending milestones; actual lines include records only.
 The tonal outlined section uses semantic theme roles and 48px action targets;
 input rows and actions stack on narrow screens. Plans are stored in existing
 progress rows using a versioned memo envelope, requiring no schema migration.
-The milestone section omits explanatory copy and keeps a concise empty state.
+Milestones and record history each have a separate heading, container and list.
+The detail view orders these sections as milestones, record history, then the
+progress chart at the bottom.
+Completing a milestone moves it into record history. In record editing mode,
+`to 중간목표` opens a date-selection modal. Confirming moves that record, including
+its current draft score and memo, into the pending milestone list on the selected
+date. A blank record memo uses the goal title. Both direct records and completed
+milestones can be moved; canceling leaves the record and its edit draft intact.
+The move preserves the entry ID and does not duplicate its score in the full
+score. The modal is portaled, traps keyboard focus, supports Escape to cancel,
+and retains errors for retry. No database migration is required.
+Existing completion memo envelopes remain readable. Record history is ordered
+from oldest to newest. `기록+` appears to the right of the record history heading;
+`중간목표+` appears to the right of the milestone heading and opens its form there.
 
 The expanded Agent panel uses a 48px tonal dropdown button immediately after its
 heading, with avatar options and a portrait toggle. The heading and left floating

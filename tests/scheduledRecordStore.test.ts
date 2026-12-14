@@ -45,6 +45,7 @@ vi.mock("@/lib/supabase", () => ({ getSupabaseServerClient: () => ({ from: (tabl
 } }) }));
 
 import { addEntry, addScheduledRecords, archiveGoal, deleteEntry, deleteGoal, readArchivedGoals, readDeletedGoals, readGoals, recordScheduledEntry, restoreGoal, updateEntry, writeGoals } from "../lib/goalStore";
+import { moveEntryToMilestone } from "../lib/goalStore";
 
 const planned = { memo: "Ship feature", value: 250, createdAt: 1798765200000 };
 beforeEach(() => {
@@ -53,9 +54,85 @@ beforeEach(() => {
 });
 
 describe("planned record persistence", () => {
+  it("moves a manual record to the selected date exactly once, preserving its total and ID", async () => {
+    const result = await addEntry("goal", { value: 25, memo: "Direct", createdAt: 100 });
+    const id = result.entry.id;
+    const move = { date: "2027-02-15", value: 25, memo: "Direct" };
+    const expected = { id, value: 25, memo: "Direct", createdAt: new Date("2027-02-15T12:00:00").getTime() };
+    let goals = await moveEntryToMilestone("goal", id, move);
+    expect(goals[0]).toMatchObject({ target: 25, entries: [], scheduledEntries: [expected] });
+    goals = await moveEntryToMilestone("goal", id, move);
+    expect(goals[0].scheduledEntries).toEqual([expected]);
+    expect(db.entries).toHaveLength(1);
+    await expect(moveEntryToMilestone("goal", id, { ...move, date: "2027-02-16" })).rejects.toMatchObject({ status: 409 });
+    await writeGoals(goals); await archiveGoal("goal");
+    expect((await readArchivedGoals())[0].scheduledEntries).toEqual([expected]);
+    await restoreGoal("goal"); await deleteGoal("goal");
+    expect((await readDeletedGoals())[0].scheduledEntries).toEqual([expected]);
+    await restoreGoal("goal");
+    expect((await readGoals())[0].scheduledEntries).toEqual([expected]);
+  });
+  it("moves completed milestones using the new date and current edit draft rather than the original plan", async () => {
+    const goals = await addScheduledRecords("goal", [planned]);
+    const id = goals[0].scheduledEntries![0].id;
+    await recordScheduledEntry("goal", id);
+    const saved = await moveEntryToMilestone("goal", id, { date: "2027-04-01", value: 80, memo: "Revised" });
+    expect(saved[0]).toMatchObject({ target: 80, entries: [], scheduledEntries: [{ id, value: 80, memo: "Revised", createdAt: new Date("2027-04-01T12:00:00").getTime() }] });
+    expect((await recordScheduledEntry("goal", id))[0].entries[0].milestonePlan).toEqual({ value: 80, memo: "Revised", createdAt: new Date("2027-04-01T12:00:00").getTime() });
+  });
+  it("rejects moves without ownership or valid dates, and leaves conflicting records unchanged", async () => {
+    const result = await addEntry("goal", { value: 25, memo: "Direct", createdAt: 100 });
+    const id = result.entry.id;
+    const move = { date: "2027-02-15", value: 25, memo: "Direct" };
+    db.login = "";
+    await expect(moveEntryToMilestone("goal", id, move)).rejects.toThrow("unauthorized");
+    db.login = "intruder";
+    await expect(moveEntryToMilestone("goal", id, move)).rejects.toMatchObject({ status: 404 });
+    db.login = "owner";
+    await expect(moveEntryToMilestone("goal", "missing", move)).rejects.toMatchObject({ status: 404 });
+    await expect(moveEntryToMilestone("goal", id, { ...move, date: "2027-02-30" })).rejects.toMatchObject({ status: 400 });
+    db.conflict = true;
+    await expect(moveEntryToMilestone("goal", id, move)).rejects.toMatchObject({ status: 409 });
+    expect((await readGoals())[0]).toMatchObject({ target: 25, entries: [result.entry], scheduledEntries: [] });
+  });
+  it("preserves completed milestone metadata and total through edits, serialization and archive/bin cycles", async () => {
+    let goals = await addScheduledRecords("goal", [planned]);
+    const id = goals[0].scheduledEntries![0].id;
+    await recordScheduledEntry("goal", id);
+    goals = await updateEntry("goal", id, { memo: "Edited record", value: 999, createdAt: 10 });
+    expect(goals[0].entries[0].milestonePlan).toEqual(planned);
+    expect(goals[0].target).toBe(999);
+    await writeGoals(goals);
+    await archiveGoal("goal");
+    expect((await readArchivedGoals())[0]).toMatchObject({ target: 999, entries: goals[0].entries });
+    await restoreGoal("goal"); await deleteGoal("goal");
+    expect((await readDeletedGoals())[0].target).toBe(999);
+    await restoreGoal("goal");
+    expect((await readGoals())[0]).toMatchObject({ target: 999, entries: goals[0].entries, scheduledEntries: [] });
+  });
+  it("automatically totals pending milestones and records after every mutation", async () => {
+    expect((await readGoals())[0].target).toBe(0);
+    let goals = await addScheduledRecords("goal", [planned, { ...planned, value: 50, memo: "Next" }]);
+    expect(goals[0].target).toBe(300);
+    const firstId = goals[0].scheduledEntries![0].id;
+    const secondId = goals[0].scheduledEntries![1].id;
+    const manual = await addEntry("goal", { memo: "Direct", value: 20, createdAt: 100 });
+    expect(manual.goals[0].target).toBe(320);
+    goals = await recordScheduledEntry("goal", firstId);
+    expect(goals[0].target).toBe(320);
+    expect(goals[0].entries).toHaveLength(2);
+    expect(goals[0].scheduledEntries).toHaveLength(1);
+    goals = await updateEntry("goal", secondId, { value: 80 });
+    expect(goals[0].target).toBe(350);
+    goals = await updateEntry("goal", manual.entry.id, { value: 30 });
+    expect(goals[0].target).toBe(360);
+    expect((await deleteEntry("goal", secondId))[0].target).toBe(280);
+    expect((await deleteEntry("goal", firstId))[0].target).toBe(30);
+    expect((await deleteEntry("goal", manual.entry.id))[0].target).toBe(0);
+  });
   it("keeps pending entries out of progress and converts a check into an ordinary dated record exactly once", async () => {
     let goals = await addScheduledRecords("goal", [planned, { ...planned, memo: "Next", value: 90 }]);
-    expect(goals[0]).toMatchObject({ target: 500, unit: "points", entries: [] });
+    expect(goals[0]).toMatchObject({ target: 340, unit: "points", entries: [] });
     expect(goals[0].scheduledEntries).toHaveLength(2);
     const id = goals[0].scheduledEntries![0].id;
     const beforeCheck = Date.now();

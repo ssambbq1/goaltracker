@@ -1,5 +1,5 @@
 import { isUnauthorizedError } from "@/lib/auth";
-import { deleteEntry, recordScheduledEntry, updateEntry } from "@/lib/goalStore";
+import { deleteEntry, moveEntryToMilestone, recordScheduledEntry, updateEntry } from "@/lib/goalStore";
 import { ScheduledRecordError } from "@/lib/scheduledRecords";
 
 export const runtime = "nodejs";
@@ -12,6 +12,13 @@ export async function PATCH(
   try {
     const { goalId, entryId } = await context.params;
     const body = await request.json();
+    if (body?.moveToMilestone !== undefined) {
+      const goals = await moveEntryToMilestone(goalId, entryId, body.moveToMilestone);
+      return Response.json({ goals });
+    }
+    if (body?.record === false) {
+      throw new ScheduledRecordError("중간목표 달성 취소는 지원하지 않습니다.");
+    }
     if (body?.record === true) {
       const goals = await recordScheduledEntry(goalId, entryId);
       return Response.json({ goals });

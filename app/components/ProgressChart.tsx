@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState } from "react";
+import { getCumulativeEntries, getMilestoneChartEntries } from "../../lib/goalProgress";
 
 type ProgressEntry = {
   id: string;
@@ -8,9 +9,6 @@ type ProgressEntry = {
   value: number;
 };
 
-export type ProgressChartMode = "raw" | "cumulative";
-
-const PROGRESS_VALUE_PRECISION = 1_000_000_000;
 
 function formatShortDate(ts: number) {
   const date = new Date(ts);
@@ -31,25 +29,18 @@ function formatTickValue(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
 }
 
-function normalizeProgressValue(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * PROGRESS_VALUE_PRECISION) / PROGRESS_VALUE_PRECISION;
-}
-
 export default function ProgressChart({
   entries,
   scheduledEntries = [],
   target,
   unit,
   deadline,
-  mode,
 }: {
   entries: ProgressEntry[];
   scheduledEntries?: ProgressEntry[];
   target: number;
   unit: string;
   deadline: string;
-  mode: ProgressChartMode;
 }) {
   const [todayTs] = useState(() => Date.now());
 
@@ -62,14 +53,8 @@ export default function ProgressChart({
   }
 
   const sorted = entries.slice().sort((a, b) => a.createdAt - b.createdAt);
-  const chartEntries = sorted.reduce<Array<ProgressEntry & { chartValue: number }>>((items, entry) => {
-    const previousValue = items.at(-1)?.chartValue ?? 0;
-    items.push({
-      ...entry,
-      chartValue: normalizeProgressValue(mode === "cumulative" ? previousValue + entry.value : entry.value),
-    });
-    return items;
-  }, []);
+  const chartEntries = getCumulativeEntries(entries);
+  const chartMilestones = getMilestoneChartEntries(entries, scheduledEntries);
   const width = 720;
   const height = 300;
   const padding = { top: 18, right: 22, bottom: 54, left: 52 };
@@ -81,8 +66,7 @@ export default function ProgressChart({
   const times = [...entries, ...scheduledEntries].map((entry) => entry.createdAt);
   const minTs = Math.min(...times, todayTs, hasPassedDeadline ? deadlineTs : todayTs);
   const maxTs = Math.max(...times, deadlineTs ?? todayTs, todayTs);
-  // Milestones are score targets, independent of the actual-record chart mode.
-  const values = [...chartEntries.map((entry) => entry.chartValue), ...scheduledEntries.map((entry) => entry.value)];
+  const values = [...chartEntries.map((entry) => entry.chartValue), ...chartMilestones.map((entry) => entry.chartValue)];
   const rawMinValue = Math.min(0, target, ...values);
   const rawMaxValue = Math.max(0, target, ...values);
   const rawValueRange = rawMaxValue - rawMinValue || Math.max(Math.abs(rawMaxValue), 1);
@@ -208,9 +192,9 @@ export default function ProgressChart({
           </g>
         ))}
 
-        {scheduledEntries.map((entry) => (
-          <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.value)} r="5" fill="white" stroke="gray" strokeWidth="2">
-            <title>{`${formatShortDate(entry.createdAt)}: ${formatTickValue(entry.value)} ${unit}`}</title>
+        {chartMilestones.map((entry) => (
+          <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.chartValue)} r="5" fill="white" stroke="gray" strokeWidth="2">
+            <title>{`${formatShortDate(entry.createdAt)}: ${formatTickValue(entry.chartValue)} ${unit}`}</title>
           </circle>
         ))}
 

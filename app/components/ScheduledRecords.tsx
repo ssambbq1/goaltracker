@@ -10,15 +10,16 @@ function dateInput(timestamp = Date.now()) {
 }
 function emptyDraft(): Draft { return { memo: "", date: dateInput(), value: "" }; }
 
-export default function ScheduledRecords({ goal, language, busy, onBusyChange, onSaved }: {
+export default function ScheduledRecords({ goal, language, busy, open, onOpenChange: setOpen, onBusyChange, onSaved }: {
   goal: Goal;
   language: "ko" | "en";
   busy: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onBusyChange: (busy: boolean) => void;
   onSaved: (goals: Goal[], recorded: boolean) => void;
 }) {
   const ko = language === "ko";
-  const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>(() => [emptyDraft()]);
   const [error, setError] = useState("");
@@ -49,8 +50,8 @@ export default function ScheduledRecords({ goal, language, busy, onBusyChange, o
 
   return <section className="md-scheduled-records" aria-label={ko ? "중간목표" : "Milestones"} aria-busy={busy}>
     <div className="md-record-plan-heading">
-      <h3>{ko ? "중간목표" : "Milestones"}{pending.length ? ` (${pending.length})` : ""}</h3>
-      {!open && <button type="button" disabled={busy} onClick={() => edit()}>{ko ? "중간목표 추가" : "Add milestones"}</button>}
+      <h2 className="text-base font-semibold">{ko ? "중간목표" : "Milestones"}{pending.length ? ` (${pending.length})` : ""}</h2>
+      <button type="button" disabled={busy || open} onClick={() => edit()}>{ko ? "중간목표+" : "Milestone+"}</button>
     </div>
     {open && <form onSubmit={(event) => {
       event.preventDefault();

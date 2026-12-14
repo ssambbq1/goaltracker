@@ -24,16 +24,20 @@ import AgentPersonaMenu, { AgentPersonaAvatar } from "./AgentPersonaMenu";
 import AppInstallButton from "./AppInstallButton";
 import FriendRelationshipDiagram from "./FriendRelationshipDiagram";
 import Head from "./head";
-import ProgressChart, { type ProgressChartMode } from "./ProgressChart";
+import ProgressChart from "./ProgressChart";
+import { getCumulativeEntries, getMilestoneChartEntries, sumGoalScores } from "../../lib/goalProgress";
 import ScheduledRecords from "./ScheduledRecords";
+import MoveRecordToMilestoneDialog, { type MilestoneMoveDraft } from "./MoveRecordToMilestoneDialog";
 import RoutineTracker from "./RoutineTracker";
 import parseKoreanDatePhrase, { removeParsedDatePhrase, type ParsedDatePhrase } from "../../lib/parseDatePhrase";
+import type { MilestonePlan } from "../../lib/scheduledRecords";
 
 type ProgressEntry = {
   id: string;
   createdAt: number;
   value: number;
   memo: string;
+  milestonePlan?: MilestonePlan;
 };
 
 type Goal = {
@@ -232,7 +236,6 @@ type SortDirection = "asc" | "desc";
 type GoalSortKey = "manual" | "startDate" | "deadline" | "latestRecord" | "progress";
 type TodoSortKey = "manual" | "createdAt" | "targetDate";
 type TodoDisplayMode = "list" | "calendar";
-type GoalChartModeById = Record<string, ProgressChartMode>;
 type BrowserSpeechRecognitionAlternative = {
   transcript: string;
 };
@@ -369,7 +372,7 @@ type ConfettiParticle = {
 const emptyGoalForm = {
   title: "",
   memo: "",
-  target: "100",
+  target: "0",
   unit: "units",
   startDate: toDateInputValue(),
   deadline: "",
@@ -382,7 +385,6 @@ const LANGUAGE_STORAGE_KEY = "boost-mastery.language";
 const AGENT_ENABLED_STORAGE_KEY = "boost-mastery.agent-enabled";
 const GOAL_SORT_KEY_STORAGE_KEY = "boost-mastery.goal-sort-key";
 const GOAL_SORT_DIRECTION_STORAGE_KEY = "boost-mastery.goal-sort-direction";
-const GOAL_CHART_MODES_STORAGE_KEY = "boost-mastery.goal-chart-modes";
 const TODO_SORT_KEY_STORAGE_KEY = "boost-mastery.todo-sort-key";
 const TODO_SORT_DIRECTION_STORAGE_KEY = "boost-mastery.todo-sort-direction";
 const TODO_DISPLAY_MODE_STORAGE_KEY = "boost-mastery.todo-display-mode";
@@ -434,6 +436,7 @@ const UI_TEXT = {
     category: "Category",
     noCategory: "No category",
     target: "Target",
+    fullScore: "Full score",
     targetDate: "Target date",
     progress: "Progress",
     current: "Current",
@@ -448,10 +451,6 @@ const UI_TEXT = {
     none: "none",
     notSet: "not set",
     progressChart: "Progress chart",
-    progressChartHint: "Records are plotted by saved date. Use value mode for balance/current-state records, or cumulative mode for delta records.",
-    chartValueMode: "Value mode",
-    chartRawValue: "Record value",
-    chartCumulativeValue: "Cumulative",
     recordHistory: "Record history",
     addGoal: "Add goal",
     addTodo: "Add task",
@@ -510,6 +509,7 @@ const UI_TEXT = {
     category: "카테고리",
     noCategory: "무제",
     target: "목표",
+    fullScore: "만점",
     targetDate: "목표일",
     progress: "진행률",
     current: "현재",
@@ -524,10 +524,6 @@ const UI_TEXT = {
     none: "없음",
     notSet: "미설정",
     progressChart: "진행 그래프",
-    progressChartHint: "저장한 날짜 기준으로 기록이 표시됩니다. 잔액/현재상태 기록은 기록값, 변화량 기록은 누적값을 사용하세요.",
-    chartValueMode: "그래프 값",
-    chartRawValue: "기록값",
-    chartCumulativeValue: "누적값",
     recordHistory: "기록 내역",
     addGoal: "목표 추가",
     addTodo: "할일 추가",
@@ -893,13 +889,6 @@ function formatDate(ts: number) {
   }).format(new Date(ts));
 }
 
-const PROGRESS_VALUE_PRECISION = 1_000_000_000;
-
-function normalizeProgressValue(value: number) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * PROGRESS_VALUE_PRECISION) / PROGRESS_VALUE_PRECISION;
-}
-
 function clampProgress(value: number, target: number, startValue = 0) {
   if (!Number.isFinite(value) || !Number.isFinite(target) || !Number.isFinite(startValue)) return 0;
 
@@ -942,29 +931,13 @@ function sortWithStableFallback<T extends { id: string }>(
     .map(({ item }) => item);
 }
 
-function getGoalChartEntries(entries: ProgressEntry[], mode: ProgressChartMode) {
-  const sorted = entries.slice().sort((left, right) => left.createdAt - right.createdAt);
-
-  return sorted.reduce<Array<ProgressEntry & { chartValue: number }>>((items, entry) => {
-    const previousValue = items.at(-1)?.chartValue ?? 0;
-    items.push({
-      ...entry,
-      chartValue: normalizeProgressValue(mode === "cumulative" ? previousValue + entry.value : entry.value),
-    });
-    return items;
-  }, []);
+function getGoalCurrentValue(goal: Goal) {
+  return sumGoalScores(goal.entries);
 }
 
-function getGoalCurrentValue(goal: Goal, mode: ProgressChartMode) {
-  return getGoalChartEntries(goal.entries, mode).at(-1)?.chartValue ?? 0;
-}
-
-function getGoalProgressValue(goal: Goal, mode: ProgressChartMode = "raw") {
-  const chartEntries = getGoalChartEntries(goal.entries, mode);
-  const current = chartEntries.at(-1)?.chartValue ?? 0;
-  const first = chartEntries[0];
-  const startValue = first && (first.chartValue < 0 || goal.target <= 0) ? first.chartValue : 0;
-  return clampProgress(current, goal.target, startValue);
+function getGoalProgressValue(goal: Goal) {
+  if (goal.target === 0) return 0;
+  return Math.min(100, clampProgress(getGoalCurrentValue(goal), goal.target));
 }
 
 function parseDeadlineEnd(deadline: string) {
@@ -973,10 +946,10 @@ function parseDeadlineEnd(deadline: string) {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: ProgressChartMode; label: string }) {
+function MiniGoalProgressChart({ goal, label }: { goal: Goal; label: string }) {
   const [todayTs] = useState(() => Date.now());
-  const chartEntries = getGoalChartEntries(goal.entries, mode);
-  const scheduledEntries = goal.scheduledEntries ?? [];
+  const chartEntries = getCumulativeEntries(goal.entries);
+  const scheduledEntries = getMilestoneChartEntries(goal.entries, goal.scheduledEntries ?? []);
   const width = 192;
   const height = 72;
   const padding = { top: 1, right: 6, bottom: 1, left: 6 };
@@ -992,7 +965,7 @@ function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: Progre
   ];
   const minTs = Math.min(...times);
   const maxTs = Math.max(...times);
-  const values = [0, goal.target, ...chartEntries.map((entry) => entry.chartValue), ...scheduledEntries.map((entry) => entry.value)];
+  const values = [0, goal.target, ...chartEntries.map((entry) => entry.chartValue), ...scheduledEntries.map((entry) => entry.chartValue)];
   const rawMinValue = Math.min(...values);
   const rawMaxValue = Math.max(...values);
   const rawValueRange = rawMaxValue - rawMinValue || Math.max(Math.abs(rawMaxValue), 1);
@@ -1074,7 +1047,7 @@ function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: Progre
         <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.chartValue)} r="2.5" fill="var(--chart-primary)" />
       ))}
       {scheduledEntries.map((entry) => (
-        <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.value)} r="2.5" fill="white" stroke="gray" strokeWidth="1.5">
+        <circle key={entry.id} cx={xFor(entry.createdAt)} cy={yFor(entry.chartValue)} r="2.5" fill="white" stroke="gray" strokeWidth="1.5">
           <title>{`${formatDate(entry.createdAt)}: ${entry.value} ${goal.unit}`}</title>
         </circle>
       ))}
@@ -1082,11 +1055,11 @@ function MiniGoalProgressChart({ goal, mode, label }: { goal: Goal; mode: Progre
   );
 }
 
-function getGoalSortValue(goal: Goal, sortKey: GoalSortKey, progressMode: ProgressChartMode) {
+function getGoalSortValue(goal: Goal, sortKey: GoalSortKey) {
   if (sortKey === "startDate") return goal.createdAt;
   if (sortKey === "deadline") return /^\d{4}-\d{2}-\d{2}$/.test(goal.deadline) ? goal.deadline : null;
   if (sortKey === "latestRecord") return getLatestEntry(goal.entries)?.createdAt ?? null;
-  if (sortKey === "progress") return getGoalProgressValue(goal, progressMode);
+  if (sortKey === "progress") return getGoalProgressValue(goal);
   return null;
 }
 
@@ -1094,11 +1067,10 @@ function sortGoals(
   goals: Goal[],
   sortKey: GoalSortKey,
   direction: SortDirection,
-  getProgressMode: (goal: Goal) => ProgressChartMode,
 ) {
   return sortKey === "manual"
     ? goals
-    : sortWithStableFallback(goals, (goal) => getGoalSortValue(goal, sortKey, getProgressMode(goal)), direction);
+    : sortWithStableFallback(goals, (goal) => getGoalSortValue(goal, sortKey), direction);
 }
 
 function getTodoSortValue(todo: Todo, sortKey: TodoSortKey) {
@@ -1136,10 +1108,6 @@ function isTodoSortKey(value: string | null): value is TodoSortKey {
 
 function isTodoDisplayMode(value: string | null): value is TodoDisplayMode {
   return value === "list" || value === "calendar";
-}
-
-function isProgressChartMode(value: unknown): value is ProgressChartMode {
-  return value === "raw" || value === "cumulative";
 }
 
 function toDateInputValue(date = new Date()) {
@@ -1479,22 +1447,6 @@ function readStoredGoalSortDirection(): SortDirection {
   }
 }
 
-function readStoredGoalChartModes(): GoalChartModeById {
-  try {
-    const stored = window.localStorage.getItem(GOAL_CHART_MODES_STORAGE_KEY);
-    const parsed: unknown = stored ? JSON.parse(stored) : null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, ProgressChartMode] => typeof entry[0] === "string" && isProgressChartMode(entry[1]),
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
 function readStoredTodoSortKey(): TodoSortKey {
   try {
     const stored = window.localStorage.getItem(TODO_SORT_KEY_STORAGE_KEY);
@@ -1533,14 +1485,6 @@ function writeStoredGoalSortKey(sortKey: GoalSortKey) {
 function writeStoredGoalSortDirection(direction: SortDirection) {
   try {
     window.localStorage.setItem(GOAL_SORT_DIRECTION_STORAGE_KEY, direction);
-  } catch {
-    // Ignore unavailable storage.
-  }
-}
-
-function writeStoredGoalChartModes(modesByGoalId: GoalChartModeById) {
-  try {
-    window.localStorage.setItem(GOAL_CHART_MODES_STORAGE_KEY, JSON.stringify(modesByGoalId));
   } catch {
     // Ignore unavailable storage.
   }
@@ -2114,6 +2058,8 @@ export default function GoalTracker() {
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isTodoModalOpen, setIsTodoModalOpen] = useState(false);
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false);
+  const [milestoneFormGoalId, setMilestoneFormGoalId] = useState<string | null>(null);
+  const [milestoneMove, setMilestoneMove] = useState<MilestoneMoveDraft | null>(null);
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [isAgentSettingsModalOpen, setIsAgentSettingsModalOpen] = useState(false);
   const [isEmptyBinModalOpen, setIsEmptyBinModalOpen] = useState(false);
@@ -2159,9 +2105,6 @@ export default function GoalTracker() {
     typeof window === "undefined" ? "list" : readStoredTodoDisplayMode(),
   );
   const [todoCalendarMonth, setTodoCalendarMonth] = useState(() => toMonthInputValue());
-  const [goalChartModesByGoalId, setGoalChartModesByGoalId] = useState<GoalChartModeById>(() =>
-    typeof window === "undefined" ? {} : readStoredGoalChartModes(),
-  );
   const [goalDraft, setGoalDraft] = useState<GoalDraft | null>(null);
   const [entryValue, setEntryValue] = useState("0");
   const [entryMemo, setEntryMemo] = useState("");
@@ -2534,10 +2477,6 @@ export default function GoalTracker() {
   }, [goalSortDirection]);
 
   useEffect(() => {
-    writeStoredGoalChartModes(goalChartModesByGoalId);
-  }, [goalChartModesByGoalId]);
-
-  useEffect(() => {
     writeStoredTodoSortKey(todoSortKey);
   }, [todoSortKey]);
 
@@ -2642,28 +2581,9 @@ export default function GoalTracker() {
     () => goals.find((goal) => goal.id === activeGoalId) ?? null,
     [goals, activeGoalId],
   );
-  const getGoalChartMode = useCallback(
-    (goalId: string) => goalChartModesByGoalId[goalId] ?? "raw",
-    [goalChartModesByGoalId],
-  );
-  const setGoalChartMode = useCallback((goalId: string, mode: ProgressChartMode) => {
-    setGoalChartModesByGoalId((current) => {
-      if ((current[goalId] ?? "raw") === mode) return current;
-
-      const next = { ...current };
-      if (mode === "raw") {
-        delete next[goalId];
-      } else {
-        next[goalId] = mode;
-      }
-      return next;
-    });
-  }, []);
-
   const latestEntry = activeGoal ? getLatestEntry(activeGoal.entries) : null;
-  const activeGoalChartMode = activeGoal ? getGoalChartMode(activeGoal.id) : "raw";
-  const currentGoalValue = activeGoal ? getGoalCurrentValue(activeGoal, activeGoalChartMode) : 0;
-  const progressPercent = activeGoal ? getGoalProgressValue(activeGoal, activeGoalChartMode) : 0;
+  const currentGoalValue = activeGoal ? getGoalCurrentValue(activeGoal) : 0;
+  const progressPercent = activeGoal ? getGoalProgressValue(activeGoal) : 0;
   const numericEntryValue = isNumberInputValueValid(entryValue) ? Number(entryValue) : 0;
   const entryRangeMin = activeGoal ? Math.min(activeGoal.target, numericEntryValue, 0) : 0;
   const entryRangeMax = activeGoal ? Math.max(activeGoal.target, numericEntryValue, 0) : 1;
@@ -2689,8 +2609,8 @@ export default function GoalTracker() {
   );
 
   const visibleGoals = useMemo(
-    () => sortGoals(goals, goalSortKey, goalSortDirection, (goal) => getGoalChartMode(goal.id)),
-    [getGoalChartMode, goalSortDirection, goalSortKey, goals],
+    () => sortGoals(goals, goalSortKey, goalSortDirection),
+    [goalSortDirection, goalSortKey, goals],
   );
   const todoCategoryKeys = useMemo(
     () =>
@@ -4911,7 +4831,7 @@ export default function GoalTracker() {
     const value = Number(entryValue);
     if (!activeGoal || !Number.isFinite(value)) return;
 
-    const previousProgressPercent = getGoalProgressValue(activeGoal, activeGoalChartMode);
+    const previousProgressPercent = getGoalProgressValue(activeGoal);
     setIsSaving(true);
     setError("");
 
@@ -4922,7 +4842,7 @@ export default function GoalTracker() {
         createdAt: parseDateInputValue(entryRecordedAt),
       });
       const savedGoal = savedGoals.find((goal) => goal.id === activeGoal.id);
-      const nextProgressPercent = savedGoal ? getGoalProgressValue(savedGoal, activeGoalChartMode) : 0;
+      const nextProgressPercent = savedGoal ? getGoalProgressValue(savedGoal) : 0;
       setGoals(savedGoals);
       if (nextProgressPercent > previousProgressPercent) triggerSuccessConfetti();
       setEntryMemo("");
@@ -5199,7 +5119,7 @@ export default function GoalTracker() {
     const value = Number(editEntryValue);
     if (!activeGoal || !Number.isFinite(value)) return;
 
-    const previousProgressPercent = getGoalProgressValue(activeGoal, activeGoalChartMode);
+    const previousProgressPercent = getGoalProgressValue(activeGoal);
     setIsSaving(true);
     setError("");
 
@@ -5210,7 +5130,7 @@ export default function GoalTracker() {
         createdAt: parseDateInputValue(editEntryRecordedAt),
       });
       const savedGoal = savedGoals.find((goal) => goal.id === activeGoal.id);
-      const nextProgressPercent = savedGoal ? getGoalProgressValue(savedGoal, activeGoalChartMode) : 0;
+      const nextProgressPercent = savedGoal ? getGoalProgressValue(savedGoal) : 0;
       setGoals(savedGoals);
       if (nextProgressPercent > previousProgressPercent) triggerSuccessConfetti();
       setEditingEntryId(null);
@@ -5317,8 +5237,6 @@ export default function GoalTracker() {
     </div>
   ) : null;
 
-  const assignmentDetailGoal = assignmentDetail?.detail.kind === "goal" ? assignmentDetail.detail.item : null;
-  const assignmentDetailGoalChartMode = assignmentDetailGoal ? getGoalChartMode(assignmentDetailGoal.id) : "raw";
 
   const assignmentDetailModal = assignmentDetail ? (
     <div className="fixed inset-0 z-[120] bg-stone-950/40 px-4 py-6 backdrop-blur-sm">
@@ -5349,11 +5267,11 @@ export default function GoalTracker() {
               <div>
                 <div className="text-xs font-medium text-stone-500">{text.current}</div>
                 <div className="font-semibold text-stone-950">
-                  {getGoalCurrentValue(assignmentDetail.detail.item, assignmentDetailGoalChartMode)}
+                  {getGoalCurrentValue(assignmentDetail.detail.item)}
                 </div>
               </div>
               <div>
-                <div className="text-xs font-medium text-stone-500">{text.target}</div>
+                <div className="text-xs font-medium text-stone-500">{text.fullScore}</div>
                 <div className="font-semibold text-stone-950">
                   {assignmentDetail.detail.item.target} {assignmentDetail.detail.item.unit}
                 </div>
@@ -5365,7 +5283,7 @@ export default function GoalTracker() {
               <div>
                 <div className="text-xs font-medium text-stone-500">{text.progress}</div>
                 <div className="font-semibold text-emerald-700">
-                  {getGoalProgressValue(assignmentDetail.detail.item, assignmentDetailGoalChartMode)}%
+                  {getGoalProgressValue(assignmentDetail.detail.item)}%
                 </div>
               </div>
             </div>
@@ -5378,17 +5296,6 @@ export default function GoalTracker() {
             <div className="grid gap-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-semibold">{text.progressChart}</h3>
-                <select
-                  value={assignmentDetailGoalChartMode}
-                  onChange={(event) =>
-                    setGoalChartMode(assignmentDetail.detail.item.id, event.target.value as ProgressChartMode)
-                  }
-                  aria-label={text.chartValueMode}
-                  className="h-8 rounded-md border border-stone-300 bg-white px-2 text-sm font-semibold text-stone-700 outline-none focus:border-emerald-600"
-                >
-                  <option value="raw">{text.chartRawValue}</option>
-                  <option value="cumulative">{text.chartCumulativeValue}</option>
-                </select>
               </div>
               <ProgressChart
                 entries={assignmentDetail.detail.item.entries}
@@ -5396,7 +5303,7 @@ export default function GoalTracker() {
                 target={assignmentDetail.detail.item.target}
                 unit={assignmentDetail.detail.item.unit}
                 deadline={assignmentDetail.detail.item.deadline}
-                mode={assignmentDetailGoalChartMode}
+
               />
             </div>
             <div className="grid gap-2">
@@ -5408,7 +5315,7 @@ export default function GoalTracker() {
               ) : (
                 assignmentDetail.detail.item.entries
                   .slice()
-                  .sort((left, right) => right.createdAt - left.createdAt)
+                  .sort((left, right) => left.createdAt - right.createdAt)
                   .map((entry) => (
                     <div key={entry.id} className="rounded-md border border-stone-200 bg-white p-3 text-sm">
                       <div className="flex min-w-0 items-center gap-3 overflow-hidden">
@@ -6986,7 +6893,7 @@ export default function GoalTracker() {
                                 </button>
                                 <MiniGoalProgressChart
                                   goal={goal}
-                                  mode={getGoalChartMode(goal.id)}
+
                                   label={`${goal.title} ${text.progressChart}`}
                                 />
                               </div>
@@ -7499,7 +7406,7 @@ export default function GoalTracker() {
                   <>
                     <ArchiveGroup title={text.goalList} count={archivedGoals.length}>
                       {archivedGoals.map((goal) => {
-                        const latest = getGoalCurrentValue(goal, getGoalChartMode(goal.id));
+                        const latest = getGoalCurrentValue(goal);
                         return (
                           <StoredItemCard
                             key={goal.id}
@@ -7593,7 +7500,7 @@ export default function GoalTracker() {
                   <>
                     <ArchiveGroup title={text.goalList} count={deletedGoals.length}>
                       {deletedGoals.map((goal) => {
-                        const latest = getGoalCurrentValue(goal, getGoalChartMode(goal.id));
+                        const latest = getGoalCurrentValue(goal);
                         return (
                           <StoredItemCard
                             key={goal.id}
@@ -7756,21 +7663,8 @@ export default function GoalTracker() {
                           <span className="font-semibold text-stone-900">{currentGoalValue}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <span className="font-medium text-stone-500">{text.target}</span>{" "}
-                          <input
-                            type="number"
-                            value={activeGoalDraft?.target ?? ""}
-                            onChange={(event) =>
-                              setGoalDraft((draft) =>
-                                draft
-                                  ? { ...draft, target: event.target.value }
-                                  : { ...toGoalDraft(activeGoal), target: event.target.value },
-                              )
-                            }
-                            onKeyDown={(event) => handleInputSaveKeyDown(event, finishEditingGoal, isSaving)}
-                            className="editing-text-field h-6 w-16 rounded border border-stone-300 bg-white px-1.5 text-sm font-semibold text-stone-900 outline-none focus:border-emerald-600"
-                            aria-label="Edit goal target"
-                          />
+                          <span className="font-medium text-stone-500">{text.fullScore}</span>{" "}
+                          <span className="font-semibold text-stone-900">{activeGoal.target}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <span className="font-medium text-stone-500">{text.unit}</span>{" "}
@@ -7840,7 +7734,7 @@ export default function GoalTracker() {
                           <span className="font-semibold text-stone-900">{currentGoalValue}</span>
                         </span>
                         <span>
-                          <span className="font-medium text-stone-500">{text.target}</span>{" "}
+                          <span className="font-medium text-stone-500">{text.fullScore}</span>{" "}
                           <span className="font-semibold text-stone-900">{activeGoal.target}</span>
                         </span>
                         <span>
@@ -7935,52 +7829,31 @@ export default function GoalTracker() {
                 </div>
 
                 <div className="mt-3 grid min-w-0 gap-0 border-t border-stone-200 pt-3">
-                    <div className="min-w-0 border border-transparent bg-transparent p-0">
-                      <div className="mb-4 flex items-start justify-between gap-3">
-                        <div>
-                          <h2 className="text-base font-semibold">{text.progressChart}</h2>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <select
-                            value={activeGoalChartMode}
-                            onChange={(event) => setGoalChartMode(activeGoal.id, event.target.value as ProgressChartMode)}
-                            aria-label={text.chartValueMode}
-                            className="h-8 rounded-md border border-stone-300 bg-white px-2 text-sm font-semibold text-stone-700 outline-none hover:bg-stone-50 focus:border-emerald-600"
-                          >
-                            <option value="raw">{text.chartRawValue}</option>
-                            <option value="cumulative">{text.chartCumulativeValue}</option>
-                          </select>
-                          <button
-                            type="button"
-                            aria-label="Add progress record"
-                            onClick={() => {
-                              setEntryRecordedAt(toDateInputValue());
-                              setIsEntryModalOpen(true);
-                            }}
-                            disabled={isSaving}
-                            className="flex h-8 shrink-0 items-center justify-center rounded-md border border-stone-300 px-3 text-sm font-semibold text-stone-700 hover:bg-stone-100 disabled:cursor-wait disabled:opacity-60"
-                          >
-                            {text.add}
-                          </button>
-                        </div>
-                      </div>
-                      <ProgressChart
-                        entries={activeGoal.entries}
-                        scheduledEntries={activeGoal.scheduledEntries}
-                        target={activeGoal.target}
-                        unit={activeGoal.unit}
-                        deadline={activeGoal.deadline}
-                        mode={activeGoalChartMode}
-                      />
-                    </div>
-
-                    <div className="min-w-0 border border-transparent bg-transparent p-0">
-                      <h2 className="text-base font-semibold">{text.recordHistory}</h2>
+                    <div className="min-w-0">
                       <ScheduledRecords key={activeGoal.id} goal={activeGoal} language={language} busy={isSaving}
+                        open={milestoneFormGoalId === activeGoal.id}
+                        onOpenChange={(open) => setMilestoneFormGoalId(open ? activeGoal.id : null)}
                         onBusyChange={setIsSaving} onSaved={(savedGoals, recorded) => {
                           setGoals(savedGoals);
                           if (recorded) triggerSuccessConfetti();
                         }} />
+                    </div>
+                    <section className="mt-4 min-w-0 rounded-xl border border-stone-200 bg-white p-4" aria-label={text.recordHistory}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base font-semibold">{text.recordHistory}</h2>
+                        <button
+                          type="button"
+                          aria-label="Add progress record"
+                          onClick={() => {
+                            setEntryRecordedAt(toDateInputValue());
+                            setIsEntryModalOpen(true);
+                          }}
+                          disabled={isSaving}
+                          className="flex h-12 shrink-0 items-center justify-center rounded-md border border-stone-300 px-3 text-sm font-semibold text-stone-700 hover:bg-stone-100 disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {language === "ko" ? "기록+" : "Record+"}
+                        </button>
+                      </div>
                       <div className="mt-3 max-h-80 space-y-2 overflow-auto">
                         {activeGoal.entries.length === 0 ? (
                           <p className="rounded-md border border-stone-200 bg-white px-3 py-4 text-sm text-stone-600">
@@ -7989,7 +7862,7 @@ export default function GoalTracker() {
                         ) : (
                           activeGoal.entries
                             .slice()
-                            .sort((a, b) => b.createdAt - a.createdAt)
+                            .sort((a, b) => a.createdAt - b.createdAt)
                             .map((entry) =>
                               editingEntryId === entry.id ? (
                                 <div
@@ -8070,6 +7943,18 @@ export default function GoalTracker() {
                                     >
                                       <BinIcon />
                                     </button>
+                                    <button type="button"
+                                      disabled={isSaving || !isNumberInputValueValid(editEntryValue)}
+                                      onClick={() => setMilestoneMove({
+                                        goalId: activeGoal.id,
+                                        entryId: entry.id,
+                                        value: Number(editEntryValue),
+                                        memo: editEntryMemo.trim() || activeGoal.title,
+                                        date: toDateInputValue(),
+                                      })}
+                                      className="min-h-12 shrink-0 whitespace-nowrap rounded-md border border-stone-300 px-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-60">
+                                      {language === "ko" ? "to 중간목표" : "to Milestone"}
+                                    </button>
                                   </div>
                                 </div>
                               ) : (
@@ -8090,6 +7975,7 @@ export default function GoalTracker() {
                                       {entry.memo || "No memo"}
                                     </p>
                                   </div>
+                                  <div className="flex flex-col items-end gap-1">
                                   <button
                                     type="button"
                                     aria-label="Edit progress record"
@@ -8100,12 +7986,23 @@ export default function GoalTracker() {
                                   >
                                     <EditIcon />
                                   </button>
+                                  </div>
                                 </div>
                               ),
                             )
                         )}
                       </div>
-                    </div>
+                    </section>
+                    <section className="mt-4 min-w-0" aria-label={text.progressChart}>
+                      <h2 className="mb-4 text-base font-semibold">{text.progressChart}</h2>
+                      <ProgressChart
+                        entries={activeGoal.entries}
+                        scheduledEntries={activeGoal.scheduledEntries}
+                        target={activeGoal.target}
+                        unit={activeGoal.unit}
+                        deadline={activeGoal.deadline}
+                      />
+                    </section>
                 </div>
               </div>
             ) : (
@@ -8120,6 +8017,18 @@ export default function GoalTracker() {
             )}
           </section>
         </section>
+
+        {typeof document !== "undefined" && milestoneMove && createPortal(
+          <MoveRecordToMilestoneDialog key={`${milestoneMove.goalId}:${milestoneMove.entryId}`}
+            draft={milestoneMove} language={language} busy={isSaving}
+            onBusyChange={setIsSaving} onCancel={() => setMilestoneMove(null)}
+            onSaved={(savedGoals) => {
+              setGoals(savedGoals);
+              setEditingEntryId(null);
+              setMilestoneMove(null);
+            }} />,
+          document.body,
+        )}
 
         {isEntryModalOpen && activeGoal && (
           <div className="fixed inset-0 z-[120] flex items-center justify-center bg-stone-950/40 px-4 py-6 backdrop-blur-sm">
@@ -8605,17 +8514,7 @@ export default function GoalTracker() {
                   placeholder="Describe the final goal or why it matters."
                 />
               </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,96px)]">
-                <label className="grid min-w-0 gap-1 text-sm font-medium">
-                  {text.target}
-                  <input
-                    type="number"
-                    value={goalForm.target}
-                    onChange={(event) => setGoalForm((form) => ({ ...form, target: event.target.value }))}
-                    onKeyDown={(event) => handleInputSaveKeyDown(event, addGoal, isSaving || !goalForm.title.trim() || !isGoalFormTargetValid(goalForm.target))}
-                    className="min-w-0 rounded-md border border-stone-300 px-3 py-2 font-normal outline-none focus:border-emerald-600"
-                  />
-                </label>
+              <div className="grid grid-cols-1 gap-2">
                 <label className="grid min-w-0 gap-1 text-sm font-medium">
                   {text.unit}
                   <input

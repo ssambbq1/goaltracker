@@ -4,6 +4,8 @@ import { addTodo } from "@/lib/todoStore";
 import { requireLoginId } from "@/lib/auth";
 import { getSupabaseServerClient } from "@/lib/supabase";
 import { decodeScheduledMemo } from "./scheduledRecords";
+import { decodeCompletedMilestone } from "./scheduledRecords";
+import { sumGoalScores } from "./goalProgress";
 
 export type FriendProfile = {
   loginId: string;
@@ -500,7 +502,7 @@ async function readObservations(assignments: Assignment[]) {
         id: goal.id,
         title: goal.title,
         statusText: "Accepted",
-        progressText: `${latest?.value ?? 0} / ${goal.target} ${goal.unit}`,
+        progressText: `${sumGoalScores((entries ?? []).filter((entry) => decodeScheduledMemo(entry.memo) === null))} / ${sumGoalScores(entries ?? [])} ${goal.unit}`,
         updatedAt: latest?.created_at_ms ?? goal.created_at_ms,
       });
     }
@@ -662,7 +664,7 @@ export async function readAssignmentDetail(assignmentId: string) {
           id: goal.id,
           title: goal.title,
           memo: goal.memo,
-          target: goal.target,
+          target: sumGoalScores(entries ?? []),
           unit: goal.unit,
           deadline: goal.deadline,
           createdAt: goal.created_at_ms,
@@ -670,8 +672,12 @@ export async function readAssignmentDetail(assignmentId: string) {
             id: entry.id,
             createdAt: entry.created_at_ms,
             value: entry.value,
-            memo: entry.memo,
+            memo: decodeCompletedMilestone(entry.memo)?.memo ?? entry.memo,
           })),
+          scheduledEntries: (entries ?? []).flatMap((entry) => {
+            const memo = decodeScheduledMemo(entry.memo);
+            return memo === null ? [] : [{ id: entry.id, createdAt: entry.created_at_ms, value: entry.value, memo }];
+          }),
         },
       },
     };
